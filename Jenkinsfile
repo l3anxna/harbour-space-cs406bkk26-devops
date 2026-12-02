@@ -3,7 +3,11 @@ pipeline {
     tools { go "1.27.3" }
     stages {
         stage('Build') {
-            steps { sh "go build main.go" }
+            steps {
+                dir('app') {
+                    sh "go build main.go"
+                }
+            }
         }
     }
 }
