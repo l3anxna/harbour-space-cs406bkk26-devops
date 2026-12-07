@@ -10,12 +10,8 @@ pipeline {
         }
         stage('Deploy') {
             steps {
-                withCredentials([sshUserPrivateKey(credentialsId: 'target-ssh', keyFileVariable: 'KEY', usernameVariable: 'SSH_USER')]) {
-                    sh '''
-                        OPTS="-i $KEY -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
-                        scp $OPTS main $SSH_USER@target:/tmp/myapp.new
-                        ssh $OPTS $SSH_USER@target "sudo install -m 755 /tmp/myapp.new /usr/local/bin/myapp && sudo systemctl restart myapp"
-                    '''
+                withCredentials([sshUserPrivateKey(credentialsId: 'target-ssh', keyFileVariable: 'SSH_KEY', usernameVariable: 'SSH_USER')]) {
+                    sh 'ansible-playbook -i hosts.ini --private-key=$SSH_KEY --user=$SSH_USER playbook.yml'
                 }
             }
         }
