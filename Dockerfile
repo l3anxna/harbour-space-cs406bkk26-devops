@@ -3,7 +3,8 @@ WORKDIR /src
 COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -o main .
 
-FROM gcr.io/distroless/static-debian12
+FROM alpine:3.20
 COPY --from=build /src/main /main
 EXPOSE 4444
+HEALTHCHECK --interval=10s --timeout=2s CMD wget -qO- http://localhost:4444/ || exit 1
 ENTRYPOINT ["/main"]
