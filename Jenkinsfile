@@ -1,45 +1,22 @@
 pipeline {
-    agent any
-    tools { go "1.27.3" }
-    environment { IMAGE = "docker.io/l3anxnarm/cs406-app:${BUILD_NUMBER}" }
-    stages {
-        stage('Test') {
-            steps { sh "go test ./..." }
+  agent any
+  tools { go "1.27.3" }
+  environment { IMAGE = "ttl.sh/l3anxna-cs406-${BUILD_NUMBER}:2h" }
+  stages {
+    stage('Test') { steps { sh "go test ./..." } }
+    stage('Build image') { steps { sh 'docker build -t "$IMAGE" .' } }
+    stage('Push image') { steps { sh 'docker push "$IMAGE"' } }
+    stage('Deploy') {
+      steps {
+        withKubeConfig(credentialsId: 'k8s-token', serverUrl: 'https://kubernetes:6443') {
+          sh '''
+            sed "s|IMAGE_PLACEHOLDER|$IMAGE|" k8s/pod.yaml > pod-rendered.yaml
+            kubectl --insecure-skip-tls-verify delete pod myapp --ignore-not-found
+            kubectl --insecure-skip-tls-verify apply -f pod-rendered.yaml -f k8s/service.yaml
+            kubectl --insecure-skip-tls-verify wait --for=condition=Ready pod/myapp --timeout=90s
+          '''
         }
-        stage('Build image') {
-            steps { sh 'docker build -t "$IMAGE" .' }
-        }
-        stage('Push image') {
-            steps {
-                withCredentials([usernamePassword(credentialsId: 'dockerhub', usernameVariable: 'HUB_USER', passwordVariable: 'HUB_TOKEN')]) {
-                    sh '''
-                    set +x
-                    printf '%s' "$HUB_TOKEN" | docker login --username "$HUB_USER" --password-stdin
-                    docker push "$IMAGE"
-                    docker logout
-                    '''
-                }
-            }
-        }
-        stage('Deploy') {
-            steps {
-                withCredentials([sshUserPrivateKey(credentialsId: 'target-ssh', keyFileVariable: 'SSH_KEY', usernameVariable: 'SSH_USER')]) {
-                    sh '''
-                    ssh -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -i "$SSH_KEY" "$SSH_USER@docker" "docker pull $IMAGE && (docker rm -f cs406-app || true) && docker run -d --name cs406-app -p 4444:4444 $IMAGE"
-                    '''
-                }
-            }
-        }
-        stage('Health check') {
-            steps {
-                sh '''
-                for i in $(seq 1 10); do
-                curl -fsS http://docker:4444/ | grep -q Hello && exit 0
-                sleep 2
-                done
-                exit 1
-                '''
-            }
-        }
+      }
     }
+  }
 }
