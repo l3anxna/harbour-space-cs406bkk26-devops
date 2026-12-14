@@ -1,19 +1,39 @@
 pipeline {
   agent any
   tools { go "1.27.3" }
-  environment { IMAGE = "ttl.sh/l3anxna-cs406-${BUILD_NUMBER}:2h" }
+  environment { EC2_HOST = "3.26.74.182" }
   stages {
-    stage('Test') { steps { sh "go test ./..." } }
-    stage('Build image') { steps { sh 'docker build -t "$IMAGE" .' } }
-    stage('Push image') { steps { sh 'docker push "$IMAGE"' } }
-    stage('Deploy') {
+    stage('Test') { steps { sh 'go test ./...' } }
+    stage('Build') {
+      steps { sh 'CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o main .' }
+    }
+    stage('Deploy to EC2') {
       steps {
-        withKubeConfig(credentialsId: 'k8s-token', serverUrl: 'https://kubernetes:6443') {
+        withCredentials([sshUserPrivateKey(credentialsId: 'ec2-key', keyFileVariable: 'KEY', usernameVariable: 'SSH_USER')]) {
           sh '''
-            sed "s|IMAGE_PLACEHOLDER|$IMAGE|" k8s/pod.yaml > pod-rendered.yaml
-            kubectl --insecure-skip-tls-verify delete pod myapp --ignore-not-found
-            kubectl --insecure-skip-tls-verify apply -f pod-rendered.yaml -f k8s/service.yaml
-            kubectl --insecure-skip-tls-verify wait --for=condition=Ready pod/myapp --timeout=90s
+            OPTS="-i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=20"
+            scp $OPTS main $SSH_USER@$EC2_HOST:/tmp/main
+            ssh $OPTS $SSH_USER@$EC2_HOST 'bash -s' <<'EOF'
+set -e
+sudo install -m 755 /tmp/main /usr/local/bin/main
+sudo tee /etc/systemd/system/main.service >/dev/null <<'UNIT'
+[Unit]
+Description=CS406BKK application
+After=network.target
+
+[Service]
+ExecStart=/usr/local/bin/main
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+sudo systemctl daemon-reload
+sudo systemctl enable main
+sudo systemctl restart main
+sleep 2
+systemctl is-active main
+EOF
           '''
         }
       }
